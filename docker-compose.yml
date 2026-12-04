@@ -56,7 +56,7 @@ services:
       DROPPED_TOPIC: ${KAFKA_DROPPED_TOPIC}
     volumes:
       - ./kafka/create_topics.sh:/scripts/create_topics.sh:ro
-    entrypoint: ["sh", "-c", "tr -d '\\r' < /scripts/create_topics.sh | sh"]
+    entrypoint: ["sh", "-c", "tr -d '\\r' < /scripts/create_topics.sh > /tmp/create_topics.sh && sh /tmp/create_topics.sh"]
     restart: "no"
 
   # Web page to look inside Kafka (topics and messages)  ->  http://localhost:8081
