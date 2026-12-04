@@ -8,13 +8,18 @@ Then it compares the Spark numbers with the expected numbers.
 Run inside Docker:  docker compose exec spark python3 /opt/tests/test_transforms.py
 Run on your PC   :  pip install pyspark==3.5.1 && python3 tests/test_transforms.py
 """
+
 import json
 import os
 import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
-for folder in [os.path.join(here, "..", "spark", "app"), "/opt/app",
-               os.path.join(here, "..", "scripts"), "/opt/scripts"]:
+for folder in [
+    os.path.join(here, "..", "spark", "app"),
+    "/opt/app",
+    os.path.join(here, "..", "scripts"),
+    "/opt/scripts",
+]:
     sys.path.append(folder)
 
 from pyspark.sql import SparkSession
@@ -23,20 +28,26 @@ from pyspark.sql import functions as F
 import transforms
 from expected_counts import apply_nifi_rules
 
-spark = (SparkSession.builder.master("local[2]").appName("test")
-         .config("spark.sql.session.timeZone", "UTC")
-         .config("spark.sql.ansi.enabled", "false")
-         .config("spark.sql.shuffle.partitions", "2").getOrCreate())
+spark = (
+    SparkSession.builder.master("local[2]")
+    .appName("test")
+    .config("spark.sql.session.timeZone", "UTC")
+    .config("spark.sql.ansi.enabled", "false")
+    .config("spark.sql.shuffle.partitions", "2")
+    .getOrCreate()
+)
 spark.sparkContext.setLogLevel("ERROR")
 
 # 1. Expected numbers (plain Python)
 events = json.load(open(os.path.join(here, "fixtures", "sample_events.json")))
 kept, dropped = apply_nifi_rules(events)
 
+
 # 2. Pretend these JSON lines came from Kafka (columns: value, timestamp)
 def fake_kafka(messages):
     rows = [(json.dumps(m), None) for m in messages]
     return spark.createDataFrame(rows, "value STRING, timestamp TIMESTAMP")
+
 
 kept_df = transforms.parse_kept(fake_kafka(kept))
 dropped_df = transforms.parse_dropped(fake_kafka(dropped))
@@ -53,16 +64,23 @@ stars.orderBy("window_start", F.desc("star_count")).show(50, truncate=False)
 # 4. Compare
 total = bot.agg(F.sum("total_events")).first()[0]
 bots = bot.agg(F.sum("bot_events")).first()[0]
-star_events_in_mix = mix.where("event_type = 'WatchEvent'").agg(F.sum("events")).first()[0]
+star_events_in_mix = (
+    mix.where("event_type = 'WatchEvent'").agg(F.sum("events")).first()[0]
+)
 dropped_total = drop.agg(F.sum("dropped_events")).first()[0]
-best_repo = stars.groupBy("repo").agg(F.max("star_count").alias("m")).orderBy(F.desc("m")).first()
+best_repo = (
+    stars.groupBy("repo")
+    .agg(F.max("star_count").alias("m"))
+    .orderBy(F.desc("m"))
+    .first()
+)
 
 checks = [
-    ("kept events",        total,               len(kept)),
-    ("bot events",         bots,                len([k for k in kept if k["is_bot"]])),
-    ("stars (event mix)",  star_events_in_mix,  len([k for k in kept if k["is_star"]])),
-    ("dropped events",     dropped_total,       len(dropped)),
-    ("top repo in 10 min", best_repo["repo"],   "demo-org/rocket-ui"),
+    ("kept events", total, len(kept)),
+    ("bot events", bots, len([k for k in kept if k["is_bot"]])),
+    ("stars (event mix)", star_events_in_mix, len([k for k in kept if k["is_star"]])),
+    ("dropped events", dropped_total, len(dropped)),
+    ("top repo in 10 min", best_repo["repo"], "demo-org/rocket-ui"),
 ]
 ok = True
 for name, got, want in checks:

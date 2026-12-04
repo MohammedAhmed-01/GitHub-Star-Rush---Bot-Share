@@ -13,6 +13,7 @@ What it does:
 Run it with (the docker-compose file already does this for you):
   spark-submit --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1 stream_job.py
 """
+
 import csv
 import os
 from datetime import timedelta
@@ -27,21 +28,24 @@ import transforms
 # 1. Create the Spark session (local mode, Hive support is needed for Thrift)
 # ---------------------------------------------------------------------------
 spark = (
-    SparkSession.builder
-    .appName("GitHubStarRush")
+    SparkSession.builder.appName("GitHubStarRush")
     .master("local[*]")
     .config("spark.sql.session.timeZone", "UTC")
-    .config("spark.sql.shuffle.partitions", "4")          # small data -> few partitions
+    .config("spark.sql.shuffle.partitions", "4")  # small data -> few partitions
     .config("spark.sql.warehouse.dir", "/tmp/spark-warehouse")
-    .config("spark.hadoop.javax.jdo.option.ConnectionURL",
-            "jdbc:derby:;databaseName=/tmp/metastore_db;create=true")
+    .config(
+        "spark.hadoop.javax.jdo.option.ConnectionURL",
+        "jdbc:derby:;databaseName=/tmp/metastore_db;create=true",
+    )
     # Thrift Server settings: port 10000, open to other containers, no login
     .config("spark.hadoop.hive.server2.thrift.port", config.THRIFT_PORT)
     .config("spark.hadoop.hive.server2.thrift.bind.host", "0.0.0.0")
     .config("spark.hadoop.hive.server2.authentication", "NOSASL")
     .config("spark.hadoop.hive.server2.logging.operation.enabled", "false")
     .config("spark.sql.session.timeZone", "UTC")
-    .config("spark.sql.ansi.enabled", "false")            # Spark 4 is strict by default; keep the forgiving behaviour# less noise in logs
+    .config(
+        "spark.sql.ansi.enabled", "false"
+    )  # Spark 4 is strict by default; keep the forgiving behaviour# less noise in logs
     .enableHiveSupport()
     .getOrCreate()
 )
@@ -91,11 +95,15 @@ def handle_stars(batch_df, batch_id):
     # The newest star window that still contains the latest stars.
     newest_start = all_windows.agg(F.max("window_start")).first()[0]
     if newest_start is None:
-        return                                   # no stars yet
+        return  # no stars yet
     wanted_end = newest_start + timedelta(minutes=config.STAR_SLIDE_MIN)
 
-    top_rows = (all_windows.where(F.col("window_end") == F.lit(wanted_end))
-                .orderBy(F.desc("star_count")).limit(10).collect())
+    top_rows = (
+        all_windows.where(F.col("window_end") == F.lit(wanted_end))
+        .orderBy(F.desc("star_count"))
+        .limit(10)
+        .collect()
+    )
 
     # Add a rank number (1, 2, 3 ...) and publish the Top 10 table
     top_list = [(i + 1, r["repo"], r["star_count"]) for i, r in enumerate(top_rows)]
@@ -103,7 +111,9 @@ def handle_stars(batch_df, batch_id):
     top_df.createOrReplaceGlobalTempView("top_repos")
 
     print("\n" + "=" * 70)
-    print(f"  TOP 10 REPOS BY STARS (last {config.STAR_WINDOW_MIN} min)   (micro-batch {batch_id})")
+    print(
+        f"  TOP 10 REPOS BY STARS (last {config.STAR_WINDOW_MIN} min)   (micro-batch {batch_id})"
+    )
     print("=" * 70)
     top_df.show(10, truncate=False)
     save_csv(top_df, "top_repos.csv")
@@ -148,8 +158,7 @@ def start_query(result_df, name, handler):
     - checkpointLocation: Spark saves its progress, so a restart continues
     """
     return (
-        result_df.writeStream
-        .queryName(name)
+        result_df.writeStream.queryName(name)
         .outputMode("complete")
         .foreachBatch(handler)
         .option("checkpointLocation", os.path.join(config.CHECKPOINT_DIR, name))
@@ -160,17 +169,24 @@ def start_query(result_df, name, handler):
 
 def create_empty_views():
     """Create empty tables first, so Superset can already see them at startup."""
-    spark.createDataFrame([], "window_start TIMESTAMP, window_end TIMESTAMP, repo STRING, star_count LONG") \
-         .createOrReplaceGlobalTempView("star_rush")
-    spark.createDataFrame([], "rank INT, repo STRING, star_count LONG") \
-         .createOrReplaceGlobalTempView("top_repos")
-    spark.createDataFrame([], "window_start TIMESTAMP, window_end TIMESTAMP, window_label STRING, "
-                              "total_events LONG, bot_events LONG, human_events LONG, bot_share_pct DOUBLE") \
-         .createOrReplaceGlobalTempView("bot_share")
-    spark.createDataFrame([], "window_start TIMESTAMP, event_type STRING, actor_type STRING, events LONG") \
-         .createOrReplaceGlobalTempView("event_mix")
-    spark.createDataFrame([], "window_start TIMESTAMP, window_label STRING, reason STRING, dropped_events LONG") \
-         .createOrReplaceGlobalTempView("dropped_events")
+    spark.createDataFrame(
+        [], "window_start TIMESTAMP, window_end TIMESTAMP, repo STRING, star_count LONG"
+    ).createOrReplaceGlobalTempView("star_rush")
+    spark.createDataFrame(
+        [], "rank INT, repo STRING, star_count LONG"
+    ).createOrReplaceGlobalTempView("top_repos")
+    spark.createDataFrame(
+        [],
+        "window_start TIMESTAMP, window_end TIMESTAMP, window_label STRING, "
+        "total_events LONG, bot_events LONG, human_events LONG, bot_share_pct DOUBLE",
+    ).createOrReplaceGlobalTempView("bot_share")
+    spark.createDataFrame(
+        [], "window_start TIMESTAMP, event_type STRING, actor_type STRING, events LONG"
+    ).createOrReplaceGlobalTempView("event_mix")
+    spark.createDataFrame(
+        [],
+        "window_start TIMESTAMP, window_label STRING, reason STRING, dropped_events LONG",
+    ).createOrReplaceGlobalTempView("dropped_events")
 
 
 def start_thrift_server():
@@ -189,9 +205,9 @@ def main():
     dropped = transforms.parse_dropped(read_topic(config.DROPPED_TOPIC))
 
     # One streaming query per result table
-    start_query(transforms.star_counts(kept),      "star_rush",      handle_stars)
-    start_query(transforms.bot_share(kept),        "bot_share",      handle_bot_share)
-    start_query(transforms.event_mix(kept),        "event_mix",      handle_event_mix)
+    start_query(transforms.star_counts(kept), "star_rush", handle_stars)
+    start_query(transforms.bot_share(kept), "bot_share", handle_bot_share)
+    start_query(transforms.event_mix(kept), "event_mix", handle_event_mix)
     start_query(transforms.dropped_counts(dropped), "dropped_events", handle_dropped)
 
     print("All streaming queries started. Waiting for data from Kafka ...")
