@@ -39,7 +39,9 @@ spark = (
     .config("spark.hadoop.hive.server2.thrift.port", config.THRIFT_PORT)
     .config("spark.hadoop.hive.server2.thrift.bind.host", "0.0.0.0")
     .config("spark.hadoop.hive.server2.authentication", "NOSASL")
-    .config("spark.hadoop.hive.server2.logging.operation.enabled", "false")  # less noise in logs
+    .config("spark.hadoop.hive.server2.logging.operation.enabled", "false")
+    .config("spark.sql.session.timeZone", "UTC")
+    .config("spark.sql.ansi.enabled", "false")            # Spark 4 is strict by default; keep the forgiving behaviour# less noise in logs
     .enableHiveSupport()
     .getOrCreate()
 )

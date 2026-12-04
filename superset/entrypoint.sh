@@ -8,4 +8,4 @@ superset fab create-admin \
   --email admin@example.com --password "$SUPERSET_ADMIN_PASSWORD" || true   # ok if it exists
 superset init                            # create roles and permissions
 
-exec /usr/bin/run-server.sh              # start the web server on port 8088
+exec /app/docker/entrypoints/run-server.sh   # start the web server on port 8088

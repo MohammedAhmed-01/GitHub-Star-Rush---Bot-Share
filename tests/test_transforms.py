@@ -25,6 +25,7 @@ from expected_counts import apply_nifi_rules
 
 spark = (SparkSession.builder.master("local[2]").appName("test")
          .config("spark.sql.session.timeZone", "UTC")
+         .config("spark.sql.ansi.enabled", "false")
          .config("spark.sql.shuffle.partitions", "2").getOrCreate())
 spark.sparkContext.setLogLevel("ERROR")
 

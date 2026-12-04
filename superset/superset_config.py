@@ -16,3 +16,6 @@ DASHBOARD_AUTO_REFRESH_INTERVALS = [
 FEATURE_FLAGS = {
     "DASHBOARD_CROSS_FILTERS": True,
 }
+# # Real time: never cache chart data, so every refresh asks Spark again
+# DATA_CACHE_CONFIG = {"CACHE_TYPE": "NullCache"}
+# CACHE_CONFIG = {"CACHE_TYPE": "NullCache"}

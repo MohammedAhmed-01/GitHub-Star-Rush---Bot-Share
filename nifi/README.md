@@ -34,8 +34,7 @@ to take the screenshot.
 The RouteOnAttribute expressions:
 ```
 star     = ${event_type:equals('WatchEvent'):and(${repo_name:isEmpty():not()})}
-activity = ${event_type:in('WatchEvent','PushEvent',...):and(${repo_name:isEmpty():not()})}
-```
+activity = ${event_type:equals('WatchEvent'):not():and(${event_type:in('PushEvent',...)}):and(${repo_name:isEmpty():not()})}```
 
 ## Message formats (published to Kafka)
 

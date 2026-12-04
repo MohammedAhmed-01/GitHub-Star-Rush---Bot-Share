@@ -15,7 +15,7 @@ services:
   #   Host (your PC): localhost:9092     Docker network: kafka:29092
   # ------------------------------------------------------------------
   kafka:
-    image: apache/kafka:3.8.0
+    image: apache/kafka:${KAFKA_VERSION}
     container_name: gsr-kafka
     ports:
       - "9092:9092"
@@ -36,14 +36,14 @@ services:
     volumes:
       - kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list > /dev/null 2>&1"]
       interval: 10s
       timeout: 10s
       retries: 15
 
   # Creates the topics once, then stops
   kafka-init:
-    image: apache/kafka:3.8.0
+    image: apache/kafka:${KAFKA_VERSION}
     container_name: gsr-kafka-init
     depends_on:
       kafka:
@@ -59,7 +59,7 @@ services:
 
   # Web page to look inside Kafka (topics and messages)  ->  http://localhost:8081
   kafka-ui:
-    image: provectuslabs/kafka-ui:v0.7.2
+    image: ghcr.io/kafbat/kafka-ui:latest
     container_name: gsr-kafka-ui
     depends_on:
       kafka:
@@ -74,7 +74,7 @@ services:
   # NIFI 1.28.1  ->  http://localhost:8080/nifi   (plain HTTP, no login)
   # ------------------------------------------------------------------
   nifi:
-    image: apache/nifi:1.28.1
+    image: apache/nifi:${NIFI_VERSION}
     container_name: gsr-nifi
     hostname: nifi
     ports:
@@ -101,7 +101,7 @@ services:
 
   # Builds the NiFi flow automatically, then stops
   nifi-deployer:
-    image: python:3.12-slim
+    image: python:3.14-slim
     container_name: gsr-nifi-deployer
     depends_on:
       nifi:
@@ -125,7 +125,7 @@ services:
   #   Thrift Server ->  localhost:10000   (Superset connects here)
   # ------------------------------------------------------------------
   spark:
-    image: apache/spark:${SPARK_VERSION}-scala2.12-java17-python3-ubuntu
+    image: apache/spark:${SPARK_VERSION}-scala${SCALA_VERSION}-java21-python3-ubuntu
     container_name: gsr-spark
     user: root
     depends_on:
@@ -161,8 +161,11 @@ services:
   # SUPERSET  ->  http://localhost:8088   (admin / admin)
   # ------------------------------------------------------------------
   superset:
-    build: ./superset
-    image: gsr-superset:4.0.2
+    build:
+      context: ./superset
+      args:
+        SUPERSET_VERSION: ${SUPERSET_VERSION}
+    image: gsr-superset:${SUPERSET_VERSION}
     container_name: gsr-superset
     env_file: .env
     ports:
@@ -171,7 +174,7 @@ services:
       - superset-home:/app/superset_home
     command: ["/bin/bash", "/app/entrypoint-gsr.sh"]
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8088/health > /dev/null"]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8088/health')\""]
       interval: 15s
       timeout: 10s
       retries: 30
@@ -179,7 +182,7 @@ services:
 
   # Builds the dashboard automatically (waits for Spark), then stops
   superset-setup:
-    image: gsr-superset:4.0.2
+    image: gsr-superset:${SUPERSET_VERSION}
     pull_policy: never
     container_name: gsr-superset-setup
     depends_on:

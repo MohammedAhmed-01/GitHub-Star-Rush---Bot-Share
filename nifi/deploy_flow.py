@@ -204,8 +204,10 @@ def main():
                           {"Routing Strategy": "Route to Property name",
                            # card rule: stars are WatchEvents
                            "star": "${event_type:equals('WatchEvent'):and(${repo_name:isEmpty():not()})}",
-                           # our own rule: only these developer-activity types, and a repo name must exist
-                           "activity": "${event_type:in(" + allowed + "):and(${repo_name:isEmpty():not()})}"})
+                           # our own rule: the OTHER allowed types (stars are not repeated here)
+                           "activity": "${event_type:equals('WatchEvent'):not()"
+                                       ":and(${event_type:in(" + allowed + ")})"
+                                       ":and(${repo_name:isEmpty():not()})}"})
 
     # ----- Dropped path: add a reason, build a small JSON -----
     reason_dup = add_processor(g, UPDATE_ATTR, "5b. Reason = duplicate", 1000, 650,
