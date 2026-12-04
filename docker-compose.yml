@@ -95,7 +95,7 @@ services:
       - nifi-provenance:/opt/nifi/nifi-current/provenance_repository
       - nifi-database:/opt/nifi/nifi-current/database_repository
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:8080/nifi-api/flow/about > /dev/null"]
+      test: ["CMD-SHELL", "curl -sf http://nifi:8080/nifi-api/flow/about > /dev/null"]
       interval: 15s
       timeout: 10s
       retries: 40

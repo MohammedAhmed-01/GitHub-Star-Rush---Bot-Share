@@ -338,7 +338,7 @@ def main():
         {
             "Replacement Strategy": "Always Replace",
             "Evaluation Mode": "Entire text",
-            "Search Value": "(?s)(^.*$)",
+            "Regular Expression": "(?s)(^.*$)",
             "Replacement Value": '{"event_id":"${event_id}","event_type":"${event_type}",'
             '"reason":"${drop_reason}","created_at":"${created_at}"}',
         },
@@ -355,7 +355,7 @@ def main():
         {
             "Replacement Strategy": "Always Replace",
             "Evaluation Mode": "Entire text",
-            "Search Value": "(?s)(^.*$)",
+            "Regular Expression": "(?s)(^.*$)",
             "Replacement Value": '{"event_id":"${event_id}","event_type":"${event_type}",'
             '"repo":"${repo_name}","is_bot":${is_bot},"is_star":${is_star},'
             '"created_at":"${created_at}"}',
