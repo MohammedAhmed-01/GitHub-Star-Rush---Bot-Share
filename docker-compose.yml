@@ -12,7 +12,7 @@ services:
 
   # ------------------------------------------------------------------
   # KAFKA (one broker, KRaft mode = no ZooKeeper needed)
-  #   Host (your PC): localhost:9092     Docker network: kafka:29092
+  #   From your PC: localhost:9092     Inside Docker: kafka:29092
   # ------------------------------------------------------------------
   kafka:
     image: apache/kafka:${KAFKA_VERSION}
@@ -41,7 +41,7 @@ services:
       timeout: 10s
       retries: 15
 
-  # Creates the topics once, then stops
+  # Creates the two topics once, then stops
   kafka-init:
     image: apache/kafka:${KAFKA_VERSION}
     container_name: gsr-kafka-init
@@ -71,7 +71,7 @@ services:
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
 
   # ------------------------------------------------------------------
-  # NIFI 1.28.1  ->  http://localhost:8080/nifi   (plain HTTP, no login)
+  # NIFI  ->  http://localhost:8080/nifi   (plain HTTP, no login)
   # ------------------------------------------------------------------
   nifi:
     image: apache/nifi:${NIFI_VERSION}
@@ -120,7 +120,7 @@ services:
     restart: "no"
 
   # ------------------------------------------------------------------
-  # SPARK 3.5.1  (local[*] mode)
+  # SPARK (local[*] mode, version comes from .env)
   #   Spark UI      ->  http://localhost:4040
   #   Thrift Server ->  localhost:10000   (Superset connects here)
   # ------------------------------------------------------------------
@@ -146,10 +146,12 @@ services:
       - ./checkpoints:/checkpoints         # CHECKPOINT folder
       - ./data/output:/data/output         # OUTPUT folder
       - ./spark/.ivy2:/tmp/ivy             # cache of the downloaded Kafka package
+    # "set -o pipefail" = if spark-submit crashes, the container really fails and restarts
     command:
       - /bin/bash
       - -c
       - >
+        set -o pipefail;
         mkdir -p /data/output &&
         /opt/spark/bin/spark-submit --master "local[*]"
         --conf spark.jars.ivy=/tmp/ivy

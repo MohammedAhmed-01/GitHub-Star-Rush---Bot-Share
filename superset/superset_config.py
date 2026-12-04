@@ -8,7 +8,7 @@ APP_NAME = "GitHub Star Rush"
 WTF_CSRF_ENABLED = False        # lets our setup script call the REST API easily
 TALISMAN_ENABLED = False        # no extra browser security headers
 
-# Dashboard auto-refresh choices (seconds)
+# Dashboard auto-refresh choices: [seconds, label]
 DASHBOARD_AUTO_REFRESH_INTERVALS = [
     [5, "5 seconds"], [10, "10 seconds"], [30, "30 seconds"], [60, "1 minute"],
 ]
@@ -16,6 +16,6 @@ DASHBOARD_AUTO_REFRESH_INTERVALS = [
 FEATURE_FLAGS = {
     "DASHBOARD_CROSS_FILTERS": True,
 }
-# # Real time: never cache chart data, so every refresh asks Spark again
-# DATA_CACHE_CONFIG = {"CACHE_TYPE": "NullCache"}
-# CACHE_CONFIG = {"CACHE_TYPE": "NullCache"}
+
+# Note: Superset does not cache chart data by default (NullCache),
+# so every refresh asks Spark again. Nothing to configure here.
