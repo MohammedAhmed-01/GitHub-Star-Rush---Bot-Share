@@ -1,0 +1,10 @@
+# Spark / Docker generated files
+checkpoints/*
+!checkpoints/.gitkeep
+data/output/*
+!data/output/.gitkeep
+data/input/*.json
+spark/.ivy2/
+__pycache__/
+*.pyc
+.env.local
