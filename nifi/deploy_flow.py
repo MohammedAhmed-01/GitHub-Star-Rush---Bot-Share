@@ -32,7 +32,7 @@ import time
 import requests
 
 # ---------------------------------------------------------------------------
-# Settings (come from the .env file through docker-compose)
+# Settings (they come from the .env file through docker-compose)
 # ---------------------------------------------------------------------------
 NIFI_API = os.getenv("NIFI_API", "http://nifi:8080/nifi-api")
 KAFKA_BROKERS = os.getenv("KAFKA_BOOTSTRAP", "kafka:29092")
@@ -48,20 +48,18 @@ ALLOWLIST = os.getenv(
 )
 BACKPRESSURE = int(os.getenv("BACKPRESSURE_OBJECTS", "10000"))
 EXPORT_DIR = os.getenv("FLOW_EXPORT_DIR", "/export")
-LIVE_SOURCE = os.getenv(
-    "LIVE_SOURCE", "on"
-)  # "off" = use only saved files (fallback / tests)
+LIVE_SOURCE = os.getenv("LIVE_SOURCE", "on")  # "off" = use only saved files
 GROUP_NAME = "GitHub Star Rush"
 
 # Full class names of the NiFi components we use
-T = "org.apache.nifi.processors.standard."
-INVOKE_HTTP = T + "InvokeHTTP"
-GET_FILE = T + "GetFile"
-SPLIT_JSON = T + "SplitJson"
-EVAL_JSON = T + "EvaluateJsonPath"
-DETECT_DUP = T + "DetectDuplicate"
-ROUTE_ATTR = T + "RouteOnAttribute"
-REPLACE_TEXT = T + "ReplaceText"
+STD = "org.apache.nifi.processors.standard."
+INVOKE_HTTP = STD + "InvokeHTTP"
+GET_FILE = STD + "GetFile"
+SPLIT_JSON = STD + "SplitJson"
+EVAL_JSON = STD + "EvaluateJsonPath"
+DETECT_DUP = STD + "DetectDuplicate"
+ROUTE_ATTR = STD + "RouteOnAttribute"
+REPLACE_TEXT = STD + "ReplaceText"
 UPDATE_ATTR = "org.apache.nifi.processors.attributes.UpdateAttribute"
 PUBLISH_KAFKA = "org.apache.nifi.processors.kafka.pubsub.PublishKafka_2_6"
 CACHE_SERVER = "org.apache.nifi.distributed.cache.server.map.DistributedMapCacheServer"
@@ -142,6 +140,16 @@ def connect(group_id, source_id, target_id, relationships):
     call("POST", f"/process-groups/{group_id}/connections", body)
 
 
+def set_state(processor_id, state):
+    """Change the run state of one processor (RUNNING, STOPPED or DISABLED)."""
+    processor = call("GET", f"/processors/{processor_id}")
+    call(
+        "PUT",
+        f"/processors/{processor_id}/run-status",
+        {"revision": processor["revision"], "state": state},
+    )
+
+
 # ---------------------------------------------------------------------------
 # Build the flow
 # ---------------------------------------------------------------------------
@@ -154,9 +162,8 @@ def main():
     existing = call("GET", f"/process-groups/{root_id}/process-groups")["processGroups"]
     if any(g["component"]["name"] == GROUP_NAME for g in existing):
         print(f"The flow '{GROUP_NAME}' already exists. Nothing to do.")
-        print(
-            "To rebuild it from zero:  docker compose down -v   then   docker compose up -d --build"
-        )
+        print("To rebuild it from zero:  docker compose down -v")
+        print("then:                     docker compose up -d --build")
         return
 
     group = call(
@@ -185,20 +192,18 @@ def main():
     )
 
     # ----- Source 1: live GitHub events -----
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-    }
-    if GITHUB_TOKEN:  # optional: more requests per hour
-        headers["Authorization"] = "Bearer " + GITHUB_TOKEN
     http_props = {
         "HTTP Method": "GET",
         "Remote URL": f"https://api.github.com/events?per_page={PER_PAGE}",
         "Useragent": "student-github-star-rush-pipeline",
         "Connection Timeout": "10 secs",
         "Read Timeout": "20 secs",
+        # Extra properties in InvokeHTTP become HTTP headers
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
     }
-    http_props.update(headers)  # extra properties = HTTP headers
+    if GITHUB_TOKEN:  # optional token = more requests per hour
+        http_props["Authorization"] = "Bearer " + GITHUB_TOKEN
     http = add_processor(
         g,
         INVOKE_HTTP,
@@ -210,7 +215,7 @@ def main():
         period=POLL_PERIOD,
     )
 
-    # ----- Source 2: saved fallback files from the Input folder -----
+    # ----- Source 2: saved fallback files from the input folder -----
     get_file = add_processor(
         g,
         GET_FILE,
@@ -258,7 +263,7 @@ def main():
         auto_terminate=["failure", "unmatched"],
     )
 
-    # ----- Skip events we already saw (polls overlap) -----
+    # ----- Skip events we already saw (two polls overlap) -----
     dedupe = add_processor(
         g,
         DETECT_DUP,
@@ -275,7 +280,7 @@ def main():
         auto_terminate=["failure"],
     )
 
-    # ----- Flag bots and stars. The login is only used here, then never published -----
+    # ----- Flag bots and stars (the login is used only here, never published) -----
     flag = add_processor(
         g,
         UPDATE_ATTR,
@@ -300,14 +305,14 @@ def main():
             "Routing Strategy": "Route to Property name",
             # card rule: stars are WatchEvents
             "star": "${event_type:equals('WatchEvent'):and(${repo_name:isEmpty():not()})}",
-            # our own rule: the OTHER allowed types (stars are not repeated here)
+            # our own rule: the OTHER allowed event types (stars are not repeated here)
             "activity": "${event_type:equals('WatchEvent'):not()"
             ":and(${event_type:in(" + allowed + ")})"
             ":and(${repo_name:isEmpty():not()})}",
         },
     )
 
-    # ----- Dropped path: add a reason, build a small JSON -----
+    # ----- Dropped path: add a reason, then build a small JSON -----
     reason_dup = add_processor(
         g,
         UPDATE_ATTR,
@@ -405,6 +410,13 @@ def main():
     connect(g, pub_dropped, pub_dropped, ["failure"])
     print("Created processors and connections.")
 
+    # ----- Fallback / test mode: switch the live GitHub processor OFF -----
+    # DISABLED (not just stopped) so the group start below does not run it,
+    # not even for one poll. Right click it in NiFi -> Enable to use it later.
+    if LIVE_SOURCE.lower() == "off":
+        set_state(http, "DISABLED")
+        print("LIVE_SOURCE=off -> the live GitHub processor is disabled.")
+
     # ----- Enable the cache services, then start the processors -----
     call(
         "PUT",
@@ -422,18 +434,6 @@ def main():
     call("PUT", f"/flow/process-groups/{g}", {"id": g, "state": "RUNNING"})
     print("Flow started.")
 
-    # Fallback / test mode: stop the live GitHub processor, keep only the file reader
-    if LIVE_SOURCE.lower() == "off":
-        proc = call("GET", f"/processors/{http}")
-        call(
-            "PUT",
-            f"/processors/{http}/run-status",
-            {"revision": proc["revision"], "state": "STOPPED"},
-        )
-        print(
-            "LIVE_SOURCE=off -> the live GitHub processor is stopped (fallback mode)."
-        )
-
     # ----- Check for problems -----
     time.sleep(3)
     processors = call("GET", f"/process-groups/{g}/processors")["processors"]
@@ -449,9 +449,10 @@ def main():
             os.makedirs(EXPORT_DIR, exist_ok=True)
             with open(os.path.join(EXPORT_DIR, "github_star_rush_flow.json"), "w") as f:
                 f.write(export.text)
-            print(
-                "Flow definition saved to nifi/flow-export/github_star_rush_flow.json"
-            )
+            print("Flow definition saved to nifi/flow-export/github_star_rush_flow.json")
+        else:
+            print("Could not export the flow, NiFi answered", export.status_code)
+            print("Export it by hand: right click the group -> Download flow definition")
     except requests.exceptions.RequestException as error:
         print("Could not export the flow:", error)
 

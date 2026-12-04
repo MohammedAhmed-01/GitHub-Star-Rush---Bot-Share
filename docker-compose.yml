@@ -41,7 +41,9 @@ services:
       timeout: 10s
       retries: 15
 
-  # Creates the two topics once, then stops
+  # Creates the two topics once, then stops.
+  # "tr -d '\r'" removes Windows line endings, so the script also works
+  # when Git on Windows saved it with CRLF.
   kafka-init:
     image: apache/kafka:${KAFKA_VERSION}
     container_name: gsr-kafka-init
@@ -54,7 +56,7 @@ services:
       DROPPED_TOPIC: ${KAFKA_DROPPED_TOPIC}
     volumes:
       - ./kafka/create_topics.sh:/scripts/create_topics.sh:ro
-    entrypoint: ["sh", "/scripts/create_topics.sh"]
+    entrypoint: ["sh", "-c", "tr -d '\\r' < /scripts/create_topics.sh | sh"]
     restart: "no"
 
   # Web page to look inside Kafka (topics and messages)  ->  http://localhost:8081
@@ -147,6 +149,7 @@ services:
       - ./data/output:/data/output         # OUTPUT folder
       - ./spark/.ivy2:/tmp/ivy             # cache of the downloaded Kafka package
     # "set -o pipefail" = if spark-submit crashes, the container really fails and restarts
+    # "showConsoleProgress=false" = no progress bars between our tables
     command:
       - /bin/bash
       - -c
@@ -155,6 +158,7 @@ services:
         mkdir -p /data/output &&
         /opt/spark/bin/spark-submit --master "local[*]"
         --conf spark.jars.ivy=/tmp/ivy
+        --conf spark.ui.showConsoleProgress=false
         --packages org.apache.spark:spark-sql-kafka-0-10_${SCALA_VERSION}:${SPARK_VERSION}
         /opt/app/stream_job.py 2>&1 | tee -a /data/output/spark_console.log
     restart: on-failure
