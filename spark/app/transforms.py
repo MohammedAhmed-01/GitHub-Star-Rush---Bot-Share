@@ -78,7 +78,7 @@ def parse_dropped(raw):
 # Step 2: the aggregations
 # ---------------------------------------------------------------------------
 def star_counts(events):
-    """Stars (WatchEvent) per repository in a SLIDING window (e.g. 10 min, moves every 1 min)."""
+    """Stars (WatchEvent) per repository in a SLIDING window (e.g. 60 min, moves every 1 min)."""
     window = F.window("event_time",
                       f"{config.STAR_WINDOW_MIN} minutes",
                       f"{config.STAR_SLIDE_MIN} minutes")
@@ -89,6 +89,26 @@ def star_counts(events):
               .select(F.col("window.start").alias("window_start"),
                       F.col("window.end").alias("window_end"),
                       "repo", "star_count")
+    )
+
+
+def star_totals(events):
+    """Stars per repository since the start of the job (no window) = all-time leaderboard."""
+    return (
+        events.where(F.col("is_star"))
+              .groupBy("repo")
+              .agg(F.count("*").alias("star_count"))
+    )
+
+
+def repo_activity(events):
+    """All kept events per repository since the start (no window) = 'hot repos'."""
+    return (
+        events.groupBy("repo")
+              .agg(F.count("*").alias("events"),
+                   F.sum(F.when(F.col("is_bot"), 1).otherwise(0)).alias("bot_events"))
+              .select("repo", "events", "bot_events",
+                      (F.col("events") - F.col("bot_events")).alias("human_events"))
     )
 
 

@@ -87,7 +87,8 @@ services:
       NIFI_JVM_HEAP_INIT: 1g
       NIFI_JVM_HEAP_MAX: 2g
     volumes:
-      - ./data/input:/data/input           # INPUT folder: saved fallback files (GetFile)
+      - ./data/input:/data/input  
+      - ./data/recorded:/data/recorded         # INPUT folder: saved fallback files (GetFile)
       - nifi-conf:/opt/nifi/nifi-current/conf
       - nifi-state:/opt/nifi/nifi-current/state
       - nifi-flowfile:/opt/nifi/nifi-current/flowfile_repository
@@ -157,10 +158,13 @@ services:
         set -o pipefail;
         mkdir -p /data/output &&
         /opt/spark/bin/spark-submit --master "local[*]"
+        --driver-java-options "-Dlog4j2.configurationFile=file:/opt/app/log4j2.properties"
         --conf spark.jars.ivy=/tmp/ivy
         --conf spark.ui.showConsoleProgress=false
         --packages org.apache.spark:spark-sql-kafka-0-10_${SCALA_VERSION}:${SPARK_VERSION}
-        /opt/app/stream_job.py 2>&1 | tee -a /data/output/spark_console.log
+        /opt/app/stream_job.py 2>&1
+        | grep --line-buffered -E '^($$|■|┌|│|├|└|╔|║|╟|╚|✔|  Σ|Traceback|  File|[A-Za-z]+(Error|Exception):)'
+        | tee -a /data/output/spark_console.log
     restart: on-failure
 
   # ------------------------------------------------------------------

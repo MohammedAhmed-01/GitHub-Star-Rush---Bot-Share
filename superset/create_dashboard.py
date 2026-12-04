@@ -4,9 +4,9 @@ create_dashboard.py - builds the Superset dashboard automatically.
 Steps:
   1. wait until Superset and the Spark Thrift Server are ready
   2. connect Superset to Spark   (hive://spark:10000)  <- direct, no database
-  3. create 6 datasets           (each one is an SQL query on a Spark view)
-  4. create 13 charts
-  5. put the charts on one dashboard with a nice style (CSS) and auto-refresh
+  3. create 9 datasets           (each one is an SQL query on a Spark view)
+  4. create 17 charts
+  5. put the charts on one dashboard with a professional style (CSS) and auto-refresh
 
 It runs once inside the 'superset-setup' container and can be run again safely
 (it deletes the old charts and dashboard first).
@@ -25,12 +25,14 @@ ADMIN_USER = os.getenv("SUPERSET_ADMIN_USER", "admin")
 ADMIN_PASSWORD = os.getenv("SUPERSET_ADMIN_PASSWORD", "admin")
 SPARK_HOST = os.getenv("SPARK_HOST", "spark")
 SPARK_PORT = int(os.getenv("SPARK_THRIFT_PORT", "10000"))
+STAR_WINDOW = os.getenv("STAR_WINDOW_MIN", "60")
 
 # This is the "connection string" that links Superset directly to Spark
 SPARK_URI = f"hive://superset@{SPARK_HOST}:{SPARK_PORT}/default?auth=NOSASL"
 DB_NAME = "Spark - GitHub stream"
 DASHBOARD_SLUG = "github-star-rush"
 DASHBOARD_TITLE = "GitHub Star Rush & Bot Share - Live"
+PALETTE = "gsrColors"  # defined in superset_config.py
 
 # ---------------------------------------------------------------------------
 # The datasets: each one is a SQL query on the Spark views (global_temp.*)
@@ -50,6 +52,7 @@ DATASETS = {
                   WHERE event_type = 'WatchEvent')                                AS stars,
           (SELECT COALESCE(SUM(bot_events), 0) FROM global_temp.bot_share)        AS bot_events,
           (SELECT COALESCE(SUM(human_events), 0) FROM global_temp.bot_share)      AS human_events,
+          (SELECT COALESCE(MAX(repos_seen), 0) FROM global_temp.repo_count)       AS repos_seen,
           (SELECT COALESCE(ROUND(SUM(bot_events) * 100 / SUM(total_events), 1), 0)
                   FROM global_temp.bot_share)                                     AS bot_share_pct
     """,
@@ -67,6 +70,17 @@ DATASETS = {
     "gsr_top_repos": """
         SELECT rank, repo, star_count FROM global_temp.top_repos
     """,
+    "gsr_top_alltime": """
+        SELECT rank, repo, star_count FROM global_temp.top_repos_all
+    """,
+    "gsr_hot_repos": """
+        SELECT rank, repo, events, bot_events, human_events FROM global_temp.hot_repos
+    """,
+    "gsr_hot_actor": """
+        SELECT repo, 'Bot' AS actor_type, bot_events AS events FROM global_temp.hot_repos
+        UNION ALL
+        SELECT repo, 'Human' AS actor_type, human_events AS events FROM global_temp.hot_repos
+    """,
     "gsr_event_types": """
         SELECT event_type, actor_type, SUM(events) AS events
         FROM global_temp.event_mix GROUP BY event_type, actor_type
@@ -78,6 +92,10 @@ DATASETS = {
         SELECT window_label, 'Dropped' AS status, SUM(dropped_events) AS records
         FROM global_temp.dropped_events WHERE {LAST_HOUR} GROUP BY window_label
     """,
+    "gsr_dropped_reason": """
+        SELECT reason, SUM(dropped_events) AS dropped
+        FROM global_temp.dropped_events GROUP BY reason
+    """,
 }
 
 # Colours used by the charts (same name = same colour everywhere)
@@ -88,32 +106,121 @@ LABEL_COLORS = {
     "Dropped": "#EF4444",
     "Bot share %": "#F59E0B",
     "Stars": "#6366F1",
+    "Events": "#4F46E5",
+    "duplicate": "#EF4444",
+    "not_relevant": "#F97316",
 }
 
-# Extra style for the dashboard (light, clean cards, gradient banner)
+# Style of the whole dashboard: soft background, white cards with a coloured top line,
+# deep-blue gradient banner, rounded corners, hover lift.
 DASHBOARD_CSS = """
-body, .dashboard { background: #F3F5FA !important; }
+body, .dashboard, .dashboard-content {
+  background: linear-gradient(180deg, #EEF2FF 0%, #F6F8FC 280px, #F3F5FA 100%) !important;
+  font-family: Inter, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif !important;
+}
+
+/* ---- cards ---- */
 .dashboard-component-chart-holder {
-  background: #FFFFFF !important; border-radius: 14px !important;
-  border: 1px solid #E3E8F2 !important; box-shadow: 0 4px 14px rgba(30,41,90,0.07) !important;
+  background: #FFFFFF !important;
+  border-radius: 16px !important;
+  border: 1px solid #E4E9F5 !important;
+  border-top: 4px solid #4F46E5 !important;
+  box-shadow: 0 6px 18px rgba(30, 41, 90, 0.07) !important;
+  transition: transform .18s ease, box-shadow .18s ease;
+  overflow: hidden;
 }
-.dashboard-component-chart-holder:hover { box-shadow: 0 8px 22px rgba(30,41,90,0.15) !important; }
-.dashboard-markdown, .dashboard-component-markdown {
-  background: linear-gradient(120deg, #1E3A8A 0%, #4F46E5 55%, #7C3AED 100%) !important;
-  border-radius: 14px !important;
+.dashboard-component-chart-holder:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 14px 30px rgba(30, 41, 90, 0.16) !important;
 }
-.dashboard-markdown *, .dashboard-component-markdown * { color: #FFFFFF !important; }
-.dashboard-markdown h1 { font-size: 30px !important; font-weight: 800 !important; margin-bottom: 4px !important; }
-.header-title, .chart-header .header-title { font-weight: 700 !important; color: #1F2A55 !important; }
+.dashboard-component-chart-holder .header-title,
+.chart-header .header-title {
+  font-weight: 700 !important;
+  letter-spacing: .2px;
+  color: #1F2A55 !important;
+}
+
+/* ---- KPI cards: each KPI in the 2nd row gets its own accent colour ---- */
+.grid-row:nth-of-type(3) > div:nth-child(1) .dashboard-component-chart-holder { border-top-color: #10B981 !important; }
+.grid-row:nth-of-type(3) > div:nth-child(2) .dashboard-component-chart-holder { border-top-color: #EF4444 !important; }
+.grid-row:nth-of-type(3) > div:nth-child(3) .dashboard-component-chart-holder { border-top-color: #6366F1 !important; }
+.grid-row:nth-of-type(3) > div:nth-child(4) .dashboard-component-chart-holder { border-top-color: #0EA5E9 !important; }
+.grid-row:nth-of-type(3) > div:nth-child(5) .dashboard-component-chart-holder { border-top-color: #F59E0B !important; }
+.grid-row:nth-of-type(3) > div:nth-child(6) .dashboard-component-chart-holder { border-top-color: #F97316 !important; }
+.big-number-total, .header-line text { font-weight: 800 !important; }
+
+/* ---- markdown blocks (banner + section headers) ----
+   The HTML inside the block carries its own colours, so the container is transparent. */
+.dashboard-markdown, .dashboard-component-markdown,
+.dashboard-markdown .markdown, .dashboard-component-markdown .markdown {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  overflow: visible !important;
+}
+
+/* ---- chart card titles ---- */
+.dashboard-component-chart-holder .chart-header {
+  border-bottom: 1px solid #EEF1FA;
+  padding-bottom: 4px;
+}
+.dashboard-component-chart-holder .header-title { font-size: 15px !important; }
+
+/* ---- tables ---- */
+.dashboard table thead th {
+  background: #F1F4FD !important; color: #1F2A55 !important;
+  font-weight: 700 !important; text-transform: uppercase; font-size: 11px; letter-spacing: .6px;
+}
+.dashboard table tbody tr:hover td { background: #F7F8FF !important; }
 """
 
+FONT = "Inter,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif"
+
+
+def chip(text, bg="rgba(255,255,255,0.16)", color="#FFFFFF"):
+    return (
+        f'<span style="display:inline-block;background:{bg};color:{color};'
+        'border-radius:999px;padding:5px 14px;margin:3px 4px 3px 0;'
+        f'font-size:13px;font-weight:600;border:1px solid rgba(255,255,255,0.25)">{text}</span>'
+    )
+
+
+def arrow():
+    return '<span style="color:#A5B4FC;font-weight:800;margin:0 2px">&#10132;</span>'
+
+
+# Headline banner: HTML with inline styles (needs HTML_SANITIZATION_SCHEMA_EXTENSIONS in superset_config.py)
 BANNER_TEXT = (
-    "# GitHub Star Rush & Bot Share\n"
-    "**Live pipeline:** GitHub API → Apache NiFi → Apache Kafka → Spark Structured Streaming "
-    "→ Spark Thrift Server → Superset\n\n"
-    "Auto-refresh every 10 s  |  Bot = account name ending in `[bot]`  |  "
-    "No user names are stored, only counts"
+    f'<div style="font-family:{FONT};background:linear-gradient(120deg,#0F172A 0%,#1E3A8A 45%,#4F46E5 80%,#7C3AED 100%);'
+    'border-radius:20px;padding:28px 36px;color:#FFFFFF;box-shadow:0 12px 30px rgba(30,41,90,0.30)">'
+    '<div style="font-size:12px;letter-spacing:3px;font-weight:700;color:#A5B4FC;text-transform:uppercase">'
+    '&#9679; LIVE &nbsp;|&nbsp; REAL-TIME STREAMING ANALYTICS</div>'
+    '<div style="font-size:38px;font-weight:800;margin:6px 0 4px 0;color:#FFFFFF;line-height:1.15">'
+    'GitHub Star Rush &amp; Bot Share</div>'
+    '<div style="font-size:16px;color:#C7D2FE;margin-bottom:18px">'
+    'Which repositories collect stars the fastest, and how much of GitHub activity comes from bots</div>'
+    '<div>'
+    + chip("GitHub API") + arrow() + chip("Apache NiFi") + arrow() + chip("Apache Kafka") + arrow()
+    + chip("Spark Streaming") + arrow() + chip("Thrift Server") + arrow() + chip("Superset")
+    + '</div>'
+    '<div style="margin-top:14px;font-size:13px;color:#C7D2FE">'
+    f'Auto-refresh 10 s &nbsp;&bull;&nbsp; Bot = account name ending in [bot] &nbsp;&bull;&nbsp; '
+    f'Star window = last {STAR_WINDOW} min (sliding) &nbsp;&bull;&nbsp; No user names stored, only counts'
+    '</div></div>'
 )
+
+
+def section(title, subtitle, color):
+    """A small coloured section heading placed above a row of charts."""
+    return (
+        f'<div style="font-family:{FONT};display:flex;align-items:center;padding:6px 4px">'
+        f'<div style="width:7px;height:38px;border-radius:5px;background:{color};margin-right:14px"></div>'
+        '<div>'
+        f'<div style="font-size:22px;font-weight:800;color:#1F2A55;line-height:1.1">{title}</div>'
+        f'<div style="font-size:13px;color:#64748B;margin-top:2px">{subtitle}</div>'
+        '</div></div>'
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -154,8 +261,10 @@ def wait_for_spark():
                 host=SPARK_HOST, port=SPARK_PORT, username="superset", auth="NOSASL"
             )
             cursor = conn.cursor()
-            cursor.execute("SELECT COUNT(*) FROM global_temp.bot_share")
-            cursor.fetchall()
+            # every view the dashboard needs must exist (they are created at Spark start)
+            for view in ("bot_share", "top_repos", "top_repos_all", "hot_repos", "repo_count"):
+                cursor.execute(f"SELECT COUNT(*) FROM global_temp.{view}")
+                cursor.fetchall()
             print("Spark is ready.")
             return
         except Exception as error:  # still starting -> try again
@@ -306,8 +415,9 @@ def bar_chart(
         "stack": "Stack" if stacked else None,
         "row_limit": limit,
         "show_legend": bool(group_column),
+        "legendOrientation": "top",
         "show_value": horizontal,
-        "color_scheme": "supersetColors",
+        "color_scheme": PALETTE,
         "rich_tooltip": True,
         "y_axis_format": "SMART_NUMBER",
         "time_range": "No filter",
@@ -335,7 +445,7 @@ def line_chart(dash_id, ds, title, x_column, metric_sql, metric_label):
             "show_legend": False,
             "rich_tooltip": True,
             "y_axis_format": ".1f",
-            "color_scheme": "supersetColors",
+            "color_scheme": PALETTE,
             "time_range": "No filter",
         },
     )
@@ -357,13 +467,13 @@ def donut_chart(dash_id, ds, title, group_column, metric_sql, metric_label):
             "label_type": "key_percent",
             "show_legend": True,
             "legendOrientation": "bottom",
-            "color_scheme": "supersetColors",
+            "color_scheme": PALETTE,
             "time_range": "No filter",
         },
     )
 
 
-def table_chart(dash_id, ds, title, columns, order_column):
+def table_chart(dash_id, ds, title, columns, order_column, ascending=True):
     return create_chart(
         dash_id,
         ds,
@@ -374,7 +484,7 @@ def table_chart(dash_id, ds, title, columns, order_column):
             "all_columns": columns,
             "groupby": [],
             "metrics": [],
-            "order_by_cols": [json.dumps([order_column, True])],
+            "order_by_cols": [json.dumps([order_column, ascending])],
             "row_limit": 10,
             "show_cell_bars": True,
             "include_search": False,
@@ -473,11 +583,11 @@ def main():
         "duplicates + not relevant",
     )
     c["stars"] = kpi(dash_id, k, "Stars seen", "stars", "Stars", "WatchEvent records")
+    c["repos"] = kpi(
+        dash_id, k, "Active repositories", "repos_seen", "Repos", "different repos seen"
+    )
     c["bots"] = kpi(
         dash_id, k, "Bot events", "bot_events", "Bots", "account name ends with [bot]"
-    )
-    c["humans"] = kpi(
-        dash_id, k, "Human events", "human_events", "Humans", "all other accounts"
     )
     c["share"] = kpi(
         dash_id,
@@ -507,10 +617,10 @@ def main():
         "Events",
         stacked=True,
     )
-    c["top_bar"] = bar_chart(
+    c["top_window"] = bar_chart(
         dash_id,
         ds["gsr_top_repos"],
-        "Star rush - top repos (sliding window)",
+        f"Star rush - top repos (last {STAR_WINDOW} min)",
         "repo",
         None,
         "MAX(star_count)",
@@ -520,11 +630,38 @@ def main():
         sort_asc=False,
         limit=10,
     )
-    c["top_table"] = table_chart(
+    c["top_all"] = bar_chart(
         dash_id,
-        ds["gsr_top_repos"],
-        "Star leaderboard",
-        ["rank", "repo", "star_count"],
+        ds["gsr_top_alltime"],
+        "Star leaderboard - all time since start",
+        "repo",
+        None,
+        "MAX(star_count)",
+        "Stars",
+        horizontal=True,
+        sort_by="Stars",
+        sort_asc=False,
+        limit=10,
+    )
+    c["hot_bar"] = bar_chart(
+        dash_id,
+        ds["gsr_hot_actor"],
+        "Hot repos - bots vs humans",
+        "repo",
+        "actor_type",
+        "SUM(events)",
+        "Events",
+        horizontal=True,
+        stacked=True,
+        sort_by="Events",
+        sort_asc=False,
+        limit=20,
+    )
+    c["hot_table"] = table_chart(
+        dash_id,
+        ds["gsr_hot_repos"],
+        "Hot repos - activity table",
+        ["rank", "repo", "events", "bot_events", "human_events"],
         "rank",
     )
     c["donut"] = donut_chart(
@@ -555,39 +692,62 @@ def main():
         "Records",
         stacked=True,
     )
+    c["reason"] = donut_chart(
+        dash_id,
+        ds["gsr_dropped_reason"],
+        "Why NiFi dropped records",
+        "reason",
+        "SUM(dropped)",
+        "Dropped",
+    )
     print("Charts created:", len(c))
 
     # 5. Layout: banner, 6 KPI cards, then the charts (a row is 12 columns wide)
     def chart(key, name, width, height):
         return ("CHART", c[key], name, width, height)
 
+    def head(title, subtitle, color):
+        return [("MARKDOWN", section(title, subtitle, color), title, 12, 8)]
+
     rows = [
-        [("MARKDOWN", BANNER_TEXT, "banner", 12, 14)],
+        [("MARKDOWN", BANNER_TEXT, "banner", 12, 24)],
+        head("Key metrics", "Totals since the pipeline started", "#10B981"),
         [
             chart("kept", "Records kept", 2, 18),
             chart("dropped", "Records dropped", 2, 18),
             chart("stars", "Stars seen", 2, 18),
+            chart("repos", "Active repositories", 2, 18),
             chart("bots", "Bot events", 2, 18),
-            chart("humans", "Human events", 2, 18),
             chart("share", "Bot share (%)", 2, 18),
         ],
+        head("Live trends", "Bot activity minute by minute", "#F59E0B"),
         [
-            chart("line", "Bot share per minute", 6, 42),
-            chart("mix", "Bots vs humans per minute", 6, 42),
+            chart("line", "Bot share per minute", 6, 44),
+            chart("mix", "Bots vs humans per minute", 6, 44),
+        ],
+        head("Star rush", "Which repositories collect stars the fastest", "#6366F1"),
+        [
+            chart("top_window", f"Star rush - top repos (last {STAR_WINDOW} min)", 6, 46),
+            chart("top_all", "Star leaderboard - all time since start", 6, 46),
+        ],
+        head("Repository activity", "Most active repositories and who drives them", "#0EA5E9"),
+        [
+            chart("hot_bar", "Hot repos - bots vs humans", 6, 50),
+            chart("hot_table", "Hot repos - activity table", 6, 50),
+        ],
+        head("Event mix and data quality", "What happens on GitHub and what NiFi filters out", "#EF4444"),
+        [
+            chart("donut", "Event types", 4, 44),
+            chart("by_type", "Bots vs humans by event type", 4, 44),
+            chart("reason", "Why NiFi dropped records", 4, 44),
         ],
         [
-            chart("top_bar", "Star rush - top repos (sliding window)", 6, 42),
-            chart("top_table", "Star leaderboard", 6, 42),
-        ],
-        [
-            chart("donut", "Event types", 4, 42),
-            chart("by_type", "Bots vs humans by event type", 4, 42),
-            chart("kd", "Kept vs dropped records", 4, 42),
+            chart("kd", "Kept vs dropped records", 12, 40),
         ],
     ]
     metadata = {
         "refresh_frequency": 10,
-        "color_scheme": "supersetColors",
+        "color_scheme": PALETTE,
         "label_colors": LABEL_COLORS,
         "timed_refresh_immune_slices": [],
         "expanded_slices": {},

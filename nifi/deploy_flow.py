@@ -3,12 +3,15 @@ deploy_flow.py - builds the whole NiFi flow automatically (no clicking needed).
 
 It talks to NiFi's REST API and creates:
   * 2 controller services (the cache that DetectDuplicate needs)
-  * 13 processors
+  * 15 processors
   * the connections between them
 Then it starts everything and saves a copy of the flow in nifi/flow-export/.
 
 THE FLOW
-  InvokeHTTP (live GitHub) --+
+  InvokeHTTP (live GitHub) --+--> UpdateAttribute (file name) -> PutFile  => data/recorded/*.json
+                             |                                    (every live response is SAVED,
+                             |                                     replay: cp data/recorded/*.json data/input/)
+                             +
                              +--> SplitJson -> EvaluateJsonPath -> DetectDuplicate
   GetFile (saved fallback) --+                                       |        |
                                                            non-duplicate   duplicate
@@ -49,12 +52,14 @@ ALLOWLIST = os.getenv(
 BACKPRESSURE = int(os.getenv("BACKPRESSURE_OBJECTS", "10000"))
 EXPORT_DIR = os.getenv("FLOW_EXPORT_DIR", "/export")
 LIVE_SOURCE = os.getenv("LIVE_SOURCE", "on")  # "off" = use only saved files
+SAVE_RAW = os.getenv("SAVE_RAW_RESPONSES", "on")  # "on" = keep a copy of every live response
 GROUP_NAME = "GitHub Star Rush"
 
 # Full class names of the NiFi components we use
 STD = "org.apache.nifi.processors.standard."
 INVOKE_HTTP = STD + "InvokeHTTP"
 GET_FILE = STD + "GetFile"
+PUT_FILE = STD + "PutFile"
 SPLIT_JSON = STD + "SplitJson"
 EVAL_JSON = STD + "EvaluateJsonPath"
 DETECT_DUP = STD + "DetectDuplicate"
@@ -231,6 +236,32 @@ def main():
         period="10 sec",
     )
 
+    # ----- NEW: keep a copy of every live response (replay library) -----
+    # InvokeHTTP "Response" goes to TWO places: SplitJson (the pipeline) and this branch.
+    # The copy is written to /data/recorded (= data/recorded on your PC).
+    # To replay later:  cp data/recorded/*.json data/input/
+    name_file = add_processor(
+        g,
+        UPDATE_ATTR,
+        "1c. Name raw file",
+        500,
+        -450,
+        {"filename": "github_events_${now():format('yyyyMMdd_HHmmss')}.json"},
+    )
+    save_raw = add_processor(
+        g,
+        PUT_FILE,
+        "1d. Save raw response (data/recorded)",
+        1000,
+        -450,
+        {
+            "Directory": "/data/recorded",
+            "Conflict Resolution Strategy": "replace",
+            "Create Missing Directories": "true",
+        },
+        auto_terminate=["success", "failure"],
+    )
+
     # ----- Split the JSON array: one FlowFile per event -----
     split = add_processor(
         g,
@@ -394,6 +425,9 @@ def main():
 
     # ----- Connections (arrows) -----
     connect(g, http, split, ["Response"])
+    if SAVE_RAW.lower() == "on":
+        connect(g, http, name_file, ["Response"])   # second arrow = copy for the recorded folder
+        connect(g, name_file, save_raw, ["success"])
     connect(g, get_file, split, ["success"])
     connect(g, split, extract, ["split"])
     connect(g, extract, dedupe, ["matched"])
