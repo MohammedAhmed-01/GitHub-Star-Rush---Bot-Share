@@ -1,37 +1,63 @@
-# Kafka - transport
+# Apache Kafka - the message buffer
 
-**Broker (from your PC):** `localhost:9092`  |  **Inside Docker:** `kafka:29092`  |  **Web UI:** http://localhost:8081
-**Version:** 3.8.0, one broker, KRaft mode (no ZooKeeper).
+Kafka is the **middle stage** of the pipeline. NiFi writes messages into it, and Spark reads messages from it.
 
-## Topics (created by `create_topics.sh` at startup)
-
-| Topic | Partitions | Content |
-|-------|-----------|---------|
-| `github-stars` | 3 | Kept events, one JSON per message |
-| `github-dropped` | 1 | Dropped events (id, type, reason, time) |
-
-The commands used (also in `create_topics.sh`):
-```bash
-kafka-topics.sh --create --if-not-exists --topic github-stars   --bootstrap-server kafka:29092 --partitions 3 --replication-factor 1
-kafka-topics.sh --create --if-not-exists --topic github-dropped --bootstrap-server kafka:29092 --partitions 1 --replication-factor 1
+```
+GitHub API ──► NiFi ──► Kafka ──► Spark ──► Superset
+                       (you are here)
 ```
 
-## Commands you will need
+## What Kafka does in this project
+
+- It **stores** every message that NiFi publishes, in order, for some time.
+- It **separates** NiFi from Spark. If Spark is stopped or restarted, no data is lost: when Spark starts again it continues from where it stopped.
+- It lets Spark **replay** all old messages (`STARTING_OFFSETS=earliest`).
+
+Kafka has no code of our own in this project. It only runs as a Docker service.
+
+## Topics
+
+| Topic | Written by | Read by | Content |
+|---|---|---|---|
+| `github-stars` | NiFi (kept events) | Spark | One JSON per kept event: `event_id, event_type, repo, is_bot, is_star, created_at` |
+| `github-dropped` | NiFi (dropped events) | Spark | One JSON per dropped event: `event_id, event_type, reason, created_at` |
+
+The message key is the `event_id`.
+
+## Addresses
+
+| Where you are | Address |
+|---|---|
+| Inside Docker (NiFi, Spark) | `kafka:29092` |
+| From your computer | see the `ports:` of the `kafka` service in `docker-compose.yml` |
+
+The address inside Docker is set by `KAFKA_BOOTSTRAP` in `.env`.
+
+## Useful commands
+
+The path of the Kafka scripts depends on the image. For the `apache/kafka` image they are in `/opt/kafka/bin/`. Adjust if your image is different.
 
 ```bash
-# List topics
-docker exec gsr-kafka /opt/kafka/bin/kafka-topics.sh --list --bootstrap-server localhost:9092
+# list the topics
+docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --list
 
-# Console consumer = the "Kafka test" (shows what NiFi published)
-sh scripts/check_kafka.sh github-stars 10
-sh scripts/check_kafka.sh github-dropped 10
+# read the last messages of the kept topic
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server kafka:29092 --topic github-stars --from-beginning --max-messages 5
 
-# How many messages? (end offset of each partition)
-docker exec gsr-kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic github-stars
-
-# Delete a topic (then restart kafka-init to create it again)
-docker exec gsr-kafka /opt/kafka/bin/kafka-topics.sh --delete --topic github-stars --bootstrap-server localhost:9092
+# count the messages (end offsets) of a topic
+docker compose exec kafka /opt/kafka/bin/kafka-get-offsets.sh \
+  --bootstrap-server kafka:29092 --topic github-stars
 ```
 
-## Why two listeners?
-Containers talk to `kafka:29092`; your PC talks to `localhost:9092`. Each address is "advertised" on its own listener.
+Check that the service is running:
+```bash
+docker compose ps kafka
+docker compose logs --tail=30 kafka
+```
+
+## Important notes
+
+- Kafka data lives in a Docker volume. `docker compose down -v` **deletes it** (clean start). `docker compose down` keeps it.
+- After deleting Kafka data, also delete the Spark checkpoints (`start_all.sh` does this for you). Otherwise Spark expects offsets that no longer exist.
+- If Spark shows no data, first check that the topics have messages (second command above).

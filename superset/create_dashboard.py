@@ -4,8 +4,8 @@ create_dashboard.py - builds the Superset dashboard automatically.
 Steps:
   1. wait until Superset and the Spark Thrift Server are ready
   2. connect Superset to Spark   (hive://spark:10000)  <- direct, no database
-  3. create 9 datasets           (each one is an SQL query on a Spark view)
-  4. create 17 charts
+  3. create 10 datasets          (each one is an SQL query on a Spark view)
+  4. create 16 charts
   5. put the charts on one dashboard with a professional style (CSS) and auto-refresh
 
 It runs once inside the 'superset-setup' container and can be run again safely
@@ -140,14 +140,44 @@ body, .dashboard, .dashboard-content {
   color: #1F2A55 !important;
 }
 
-/* ---- KPI cards: each KPI in the 2nd row gets its own accent colour ---- */
-.grid-row:nth-of-type(3) > div:nth-child(1) .dashboard-component-chart-holder { border-top-color: #10B981 !important; }
-.grid-row:nth-of-type(3) > div:nth-child(2) .dashboard-component-chart-holder { border-top-color: #EF4444 !important; }
-.grid-row:nth-of-type(3) > div:nth-child(3) .dashboard-component-chart-holder { border-top-color: #6366F1 !important; }
-.grid-row:nth-of-type(3) > div:nth-child(4) .dashboard-component-chart-holder { border-top-color: #0EA5E9 !important; }
-.grid-row:nth-of-type(3) > div:nth-child(5) .dashboard-component-chart-holder { border-top-color: #F59E0B !important; }
-.grid-row:nth-of-type(3) > div:nth-child(6) .dashboard-component-chart-holder { border-top-color: #F97316 !important; }
-.big-number-total, .header-line text { font-weight: 800 !important; }
+/* ---- KPI cards (row 3): tinted gradient, thick accent bar, coloured number, soft circle ---- */
+.grid-row:nth-of-type(3) .dashboard-component-chart-holder {
+  border: 1px solid #E4E9F5 !important;
+  border-left: 7px solid var(--kpi, #4F46E5) !important;
+  background: linear-gradient(135deg, #FFFFFF 0%, var(--kpi-tint, #F5F7FF) 100%) !important;
+  position: relative;
+}
+.grid-row:nth-of-type(3) .dashboard-component-chart-holder::after {
+  content: ""; position: absolute; right: -30px; top: -30px; width: 110px; height: 110px;
+  border-radius: 50%; background: var(--kpi, #4F46E5); opacity: .10; pointer-events: none;
+}
+.grid-row:nth-of-type(3) > div:nth-child(1) .dashboard-component-chart-holder { --kpi: #10B981; --kpi-tint: #ECFDF5; }
+.grid-row:nth-of-type(3) > div:nth-child(2) .dashboard-component-chart-holder { --kpi: #EF4444; --kpi-tint: #FEF2F2; }
+.grid-row:nth-of-type(3) > div:nth-child(3) .dashboard-component-chart-holder { --kpi: #6366F1; --kpi-tint: #EEF2FF; }
+.grid-row:nth-of-type(3) > div:nth-child(4) .dashboard-component-chart-holder { --kpi: #0EA5E9; --kpi-tint: #F0F9FF; }
+.grid-row:nth-of-type(3) > div:nth-child(5) .dashboard-component-chart-holder { --kpi: #F59E0B; --kpi-tint: #FFFBEB; }
+.grid-row:nth-of-type(3) > div:nth-child(6) .dashboard-component-chart-holder { --kpi: #F97316; --kpi-tint: #FFF7ED; }
+.grid-row:nth-of-type(3) .dashboard-component-chart-holder .header-title {
+  font-size: 12px !important; text-transform: uppercase; letter-spacing: 1.2px;
+  color: #64748B !important; font-weight: 700 !important;
+}
+.grid-row:nth-of-type(3) .header-line,
+.grid-row:nth-of-type(3) .header-line span,
+.grid-row:nth-of-type(3) .big-number-total { color: var(--kpi, #4F46E5) !important; font-weight: 800 !important; }
+.grid-row:nth-of-type(3) .subheader-line { color: #94A3B8 !important; font-weight: 600 !important; }
+
+/* ---- section headers (markdown HTML) ---- */
+.gsr-sec {
+  background: linear-gradient(90deg, #FFFFFF 0%, rgba(255,255,255,0) 100%);
+  border-radius: 12px;
+}
+.dashboard-markdown h2, .dashboard-component-markdown h2 {
+  margin: 0 !important; font-size: 22px !important; font-weight: 800 !important;
+  color: #1F2A55 !important; letter-spacing: .2px;
+}
+.dashboard-markdown .gsr-sec p, .dashboard-component-markdown .gsr-sec p {
+  margin: 2px 0 0 0 !important; color: #64748B !important; font-size: 13px !important;
+}
 
 /* ---- markdown blocks (banner + section headers) ----
    The HTML inside the block carries its own colours, so the container is transparent. */
@@ -212,14 +242,12 @@ BANNER_TEXT = (
 
 
 def section(title, subtitle, color):
-    """A small coloured section heading placed above a row of charts."""
+    """Section heading above a row of charts (HTML; the .gsr-sec CSS adds the finishing touch)."""
     return (
-        f'<div style="font-family:{FONT};display:flex;align-items:center;padding:6px 4px">'
-        f'<div style="width:7px;height:38px;border-radius:5px;background:{color};margin-right:14px"></div>'
-        '<div>'
-        f'<div style="font-size:22px;font-weight:800;color:#1F2A55;line-height:1.1">{title}</div>'
-        f'<div style="font-size:13px;color:#64748B;margin-top:2px">{subtitle}</div>'
-        '</div></div>'
+        f'<div class="gsr-sec" style="--c:{color};border-left:8px solid {color};'
+        f'padding:8px 18px;font-family:{FONT}">'
+        f'<h2 style="margin:0;font-size:22px;font-weight:800;color:#1F2A55">{title}</h2>'
+        f'<p style="margin:2px 0 0 0;font-size:13px;color:#64748B">{subtitle}</p></div>'
     )
 
 
@@ -680,7 +708,11 @@ def main():
         "actor_type",
         "SUM(events)",
         "Events",
+        horizontal=True,
         stacked=True,
+        sort_by="Events",
+        sort_asc=False,
+        limit=20,
     )
     c["kd"] = bar_chart(
         dash_id,
@@ -737,12 +769,12 @@ def main():
         ],
         head("Event mix and data quality", "What happens on GitHub and what NiFi filters out", "#EF4444"),
         [
-            chart("donut", "Event types", 4, 44),
-            chart("by_type", "Bots vs humans by event type", 4, 44),
-            chart("reason", "Why NiFi dropped records", 4, 44),
+            chart("donut", "Event types", 4, 50),
+            chart("by_type", "Bots vs humans by event type", 8, 50),
         ],
         [
-            chart("kd", "Kept vs dropped records", 12, 40),
+            chart("reason", "Why NiFi dropped records", 4, 44),
+            chart("kd", "Kept vs dropped records", 8, 44),
         ],
     ]
     metadata = {

@@ -1,51 +1,80 @@
-# Superset - dashboard (connected directly to Spark)
+# Apache Superset - the live dashboard
 
-**URL:** http://localhost:8088  |  **Login:** `admin` / `admin`  |  **Version:** 4.0.2
-**Dashboard:** http://localhost:8088/superset/dashboard/github-star-rush/
-
-## How Superset reaches Spark (no database)
+Superset is the **last stage** of the pipeline. It connects directly to Spark and shows the results as a live dashboard.
 
 ```
-Superset  --PyHive (Thrift)-->  Spark Thrift Server (spark:10000)  -->  global_temp views in the running Spark job
+GitHub API ──► NiFi ──► Kafka ──► Spark ──► Superset
+                                           (you are here)
 ```
-- Connection string: `hive://superset@spark:10000/default?auth=NOSASL`
-- The Spark job starts the Thrift Server itself (`HiveThriftServer2.startWithContext`) and publishes its result tables as `global_temp.*` views.
-- The `Dockerfile` adds the driver (`pyhive`, `thrift`) to the official Superset image.
-- Superset keeps only its own settings (users, charts) in a small SQLite file in a Docker volume. Your data is not stored there.
 
-## What `create_dashboard.py` builds (automatically, service `superset-setup`)
+## What Superset does in this project
 
-**6 datasets** (virtual datasets = SQL on the Spark views): `gsr_kpis`, `gsr_bot_share`, `gsr_actor_mix`, `gsr_top_repos`, `gsr_event_types`, `gsr_kept_dropped`.
+- Connects to the **Spark Thrift Server** (`hive://spark:10000`). There is no other database between them.
+- Runs SQL on the Spark views (`global_temp.*`) and draws charts.
+- **Refreshes** the dashboard automatically every 10 seconds.
 
-**13 charts**
+Everything is created **automatically** by the container `superset-setup` (script `create_dashboard.py`). You do not need to click anything.
 
-| Row | Charts |
-|-----|--------|
-| Banner | Title + pipeline description |
-| KPIs | Records kept, Records dropped, Stars seen, Bot events, Human events, Bot share % |
-| Trends | Bot share per minute (area line), Bots vs humans per minute (stacked bars) |
-| Star rush | Top repos (horizontal bars), Star leaderboard (table with bars) |
-| Mix | Event types (donut), Bots vs humans by event type, Kept vs dropped records |
+## Dashboard: "GitHub Star Rush & Bot Share - Live"
 
-**Design:** light page background, white rounded cards with soft shadows, gradient banner,
-fixed colours (Bot = amber, Human = blue, Kept = green, Dropped = red), auto-refresh every 10 s.
-The style is a CSS block in `create_dashboard.py` (`DASHBOARD_CSS`). You can also edit it in the UI:
-dashboard -> **Edit dashboard** -> **...** -> **Edit CSS**.
+16 charts in 5 sections, built from 10 datasets:
 
-## Common tasks
+| Section | Charts |
+|---|---|
+| **Key metrics** (6 cards) | Records kept, Records dropped, Stars seen, Active repositories, Bot events, Bot share % |
+| **Live trends** | Bot share per minute (area line), Bots vs humans per minute (stacked bars) |
+| **Star rush** | Top repos (last 60 min), Star leaderboard (all time) |
+| **Repository activity** | Hot repos - bots vs humans (bars), Hot repos - activity table |
+| **Event mix and data quality** | Event types (donut), Bots vs humans by event type (horizontal bars), Why NiFi dropped records (donut), Kept vs dropped records (stacked bars) |
 
-| Task | How |
-|------|-----|
-| Rebuild the dashboard | `docker compose run --rm superset-setup` (deletes and recreates charts, safe to repeat) |
-| Try your own SQL | Superset -> **SQL Lab** -> database "Spark - GitHub stream" -> `SELECT * FROM global_temp.bot_share` |
-| Change refresh time | Dashboard -> **...** -> **Set auto-refresh interval** |
-| Add the connection by hand | **Settings -> Database connections -> + Database -> Apache Spark SQL**, URI above |
-| Take screenshots | Dashboard -> **...** -> **Download as image** |
+The top of the page is an HTML banner that shows the pipeline: GitHub API -> NiFi -> Kafka -> Spark -> Thrift Server -> Superset.
 
-## Troubleshooting
+## Files in this folder
 
-- *"Could not load database driver":* the image was not built. Run `docker compose up -d --build`.
-- *Empty charts:* data needs 2-3 minutes after the start (poll + first micro-batch). Check `docker compose logs spark`.
-- *After `docker compose restart spark` charts are empty for ~10 s:* normal, the views are re-created.
-- *`superset-setup` failed:* run `docker compose logs superset-setup`, fix the cause, then `docker compose run --rm superset-setup`.
-- *Chart looks wrong:* open it (click the chart title) -> adjust in the Explore view -> **Save**.
+| File | Purpose |
+|---|---|
+| `create_dashboard.py` | Connects Superset to Spark, creates the datasets, charts, layout, CSS and banner through the Superset REST API. Safe to run again (it deletes the old dashboard first). |
+| `superset_config.py` | Superset settings: refresh intervals, colour palette `GSR palette`, theme, and HTML inline styles for the banner. |
+| `Dockerfile` (if present) | Image of Superset with the Spark (`pyhive`) driver. |
+
+## Open Superset
+
+- Dashboard: http://localhost:8088/superset/dashboard/github-star-rush/
+- Login: `admin` / `admin`
+- SQL Lab (run your own SQL on Spark): menu **SQL -> SQL Lab**, database `Spark - GitHub stream`
+
+Example query:
+```sql
+SELECT * FROM global_temp.hot_repos
+```
+
+## Change the design and rebuild
+
+1. Edit `create_dashboard.py` (charts, colours, CSS, banner text) or `superset_config.py`.
+2. If you changed `superset_config.py`, restart Superset first:
+   ```bash
+   docker compose up -d --build superset
+   ```
+3. Rebuild the dashboard:
+   ```bash
+   docker compose run --rm superset-setup
+   ```
+4. Hard refresh the browser: `Ctrl + Shift + R`.
+
+## Settings (`.env`)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SUPERSET_ADMIN_USER` | `admin` | Login name |
+| `SUPERSET_ADMIN_PASSWORD` | `admin` | Password (change it outside a demo) |
+| `SUPERSET_SECRET_KEY` | `change-me` | Signs the login cookies |
+| `STAR_WINDOW_MIN` | `60` | Shown in the banner and chart titles |
+
+## Common problems
+
+| Problem | Fix |
+|---|---|
+| The dashboard is empty | Wait. Spark needs about 1 minute, NiFi 3-5 minutes. Check `docker compose logs superset-setup \| tail`. |
+| The banner looks like plain text | Superset removed the inline styles. Check that `superset_config.py` contains `HTML_SANITIZATION_SCHEMA_EXTENSIONS`, restart Superset, rebuild the dashboard. |
+| The "Star rush" charts show one repo or are empty | GitHub's feed has few stars. See the Spark README. |
+| An old dashboard stays after I changed the code | Run `docker compose run --rm superset-setup` again. |
