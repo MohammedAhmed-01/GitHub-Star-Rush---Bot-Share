@@ -89,7 +89,7 @@ ok "Services started"
 wait_for_log() {   # wait_for_log <service> <text> <max_seconds>
   local service="$1" text="$2" max="$3" waited=0
   while [ "$waited" -lt "$max" ]; do
-    if $DC logs --no-color --tail=200 "$service" 2>/dev/null | grep -q "$text"; then
+    if $DC logs --no-color --tail=200 "$service" 2>/dev/null | grep -Eq "$text"; then
       return 0
     fi
     sleep 5; waited=$((waited + 5))
@@ -101,31 +101,42 @@ wait_for_log() {   # wait_for_log <service> <text> <max_seconds>
 
 # ---------- 5. NiFi flow ----------
 step "5/7  Waiting for NiFi to build the flow (3-5 minutes)"
-if wait_for_log nifi-deployer "Done. Open NiFi" 600; then
-  echo; ok "NiFi flow created"
+if wait_for_log nifi-deployer "Done. Open NiFi|Nothing to do" 600; then
+  echo; ok "NiFi flow is ready"
 else
   warn "NiFi flow is not ready yet. Check:  $DC logs nifi-deployer | tail -30"
 fi
 
-COUNT=$(curl -s http://localhost:8080/nifi-api/flow/process-groups/root 2>/dev/null \
-  | python3 -c "
+PY=""
+for cand in python3 python py; do
+  if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys" >/dev/null 2>&1; then PY="$cand"; break; fi
+done
+
+N_PROC=""
+if [ -n "$PY" ]; then
+  GID=$(curl -s http://localhost:8080/nifi-api/flow/process-groups/root 2>/dev/null | "$PY" -c "
 import sys, json
 try:
     d = json.load(sys.stdin)['processGroupFlow']['flow']['processGroups']
     print(d[0]['id'] if d else '')
 except Exception:
     print('')" 2>/dev/null)
-if [ -n "${COUNT:-}" ]; then
-  N_PROC=$(curl -s "http://localhost:8080/nifi-api/process-groups/${COUNT}/processors" 2>/dev/null \
-    | python3 -c "
+  if [ -n "${GID:-}" ]; then
+    N_PROC=$(curl -s "http://localhost:8080/nifi-api/process-groups/${GID}/processors" 2>/dev/null | "$PY" -c "
 import sys, json
 try:
     print(len(json.load(sys.stdin)['processors']))
 except Exception:
-    print('?')" 2>/dev/null)
+    print('')" 2>/dev/null)
+  fi
+fi
+if [ -n "$N_PROC" ]; then
   ok "NiFi processors inside the group 'GitHub Star Rush': ${N_PROC} (expected 15)"
+  if [ "$N_PROC" != "15" ]; then
+    warn "The flow is an older version. For the newest flow run a clean start:  bash start_all.sh"
+  fi
 else
-  warn "Could not read the NiFi group (NiFi may still be starting)"
+  warn "Could not count the NiFi processors from here (this is only a check). Open NiFi and double-click the group 'GitHub Star Rush'."
 fi
 
 # ---------- 6. Spark + Superset ----------
@@ -151,6 +162,10 @@ echo -e "${G}=====================  READY  =====================${N}"
 echo "  NiFi      : http://localhost:8080/nifi"
 echo "  Superset  : http://localhost:8088/superset/dashboard/github-star-rush/   (admin / admin)"
 echo "  Spark UI  : http://localhost:4040"
+echo
+echo
+echo "  Docker ports (host -> container):"
+$DC ps --format '    {{.Service}}: {{.Ports}}' 2>/dev/null | grep -E 'kafka|nifi|spark|superset' | grep -v 'deployer\|setup\|init'
 echo
 echo "  Raw GitHub files : data/recorded/"
 echo "  CSV snapshots    : data/output/"
